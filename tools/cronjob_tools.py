@@ -757,7 +757,7 @@ def _action_create(a: dict[str, Any]) -> str:
             # CLI-only lane: absent from CRONJOB_SCHEMA and the model dispatch (models don't pick models).
             reasoning_effort=a["reasoning_effort"], interpreter=a["interpreter"],
             timezone=_normalize_optional_job_value(a["timezone"]),
-            grace_minutes=a["grace_minutes"],
+            grace_minutes=a["grace_minutes"], max_turns=a["max_turns"], max_tokens=a["max_tokens"],
             pinned=bool(a["pinned"]),
             failure_deliver=_resolve_cron_context_deliver(_normalize_deliver_param(a["failure_deliver"])),
             catch_up=a["catch_up"], wrap_response=_wrap_response_override(a["wrap_response"]),
@@ -1007,6 +1007,7 @@ def _update_run_fields(job: dict[str, Any], a: dict[str, Any], updates: dict[str
     if a["timezone"] is not None:
         # '' clears the pin (the job inherits the profile timezone); update_job validates the key.
         updates["timezone"] = _normalize_optional_job_value(a["timezone"]) or ""
+    updates.update((field, a[field]) for field in ("max_turns", "max_tokens") if a[field] is not None)
     if a["grace_minutes"] is not None:
         # '' / null clears the override; 0 is a real value ("never catch up") and passes through.
         updates["grace_minutes"] = (
@@ -1132,7 +1133,9 @@ def cronjob(
     pinned: Optional[bool] = None,
     interpreter: Optional[str] = None,
     timezone: Optional[str] = None,
-    grace_minutes: Optional[int | str] = None) -> str:
+    grace_minutes: Optional[int | str] = None,
+    max_turns: Optional[int | str] = None,
+    max_tokens: Optional[int | str] = None) -> str:
     """Unified cron job management tool."""
     a = dict(locals())
     try:

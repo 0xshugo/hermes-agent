@@ -137,7 +137,12 @@ def _resolve_budget_fallback(
         and str(_turn_exit_reason) in {"unknown", "budget_exhausted"}
     ):
         _turn_exit_reason = f"max_iterations_reached({api_call_count}/{agent.max_iterations})"
-        if _pending_verification_response:
+        if (budget := getattr(agent, "_turn_request_budget", None)) is not None:
+            final_response = budget.request_limit_error() or (
+                f"Cron iteration limit reached ({api_call_count}/{agent.max_iterations})."
+            )
+            _turn_exit_reason = "request_budget_exhausted"
+        elif _pending_verification_response:
             # A verification gate withheld a composed answer, then the budget ran out:
             # preserve it rather than make another fallible call. The explicit pending
             # value is the provenance guard; unrelated error exits never enter here.
