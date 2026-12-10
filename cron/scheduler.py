@@ -43,6 +43,8 @@ from cron.worker_bootstrap import WORKER_MARKER, finish_worker_boot
 from hermes_constants import get_hermes_home, hermes_home_key
 from hermes_cli.observability.shared_metrics_gateway import note_cron_execution, note_cron_skipped
 from cron.env_settings import cron_env_setting
+from cron.job_limits import normalized_job_limits
+from agent.turn_request_budget import TurnRequestBudget
 from hermes_cli._subprocess_compat import windows_hide_flags
 from hermes_cli.config import (
     load_config, load_config_readonly)
@@ -2297,6 +2299,7 @@ class _CronAgentSetup:
     runtime: dict = field(default_factory=dict)
     prefill_messages: Any = None
     max_iterations: Any = None
+    request_budget: Optional[TurnRequestBudget] = None
     reasoning_config: Any = None
     fallback_model: Any = None
     credential_pool: Any = None
@@ -2315,7 +2318,9 @@ def _resolve_cron_agent_setup(job: dict, job_id: str, job_name: str, jc) -> _Cro
     _mt = _cfg.get("agent", {}).get("max_turns")
     if _mt is None:
         _mt = _cfg.get("max_turns")
-    setup.max_iterations = _resolve_turn_limit(_mt)
+    limits = normalized_job_limits(job)
+    setup.max_iterations = limits.get("max_turns") or _resolve_turn_limit(_mt)
+    setup.request_budget = TurnRequestBudget(**limits) if limits else None
 
     # Runtime backstop (CWE-200/522): fail closed BEFORE resolution on a provider/base_url pair
     # that would ship a stored credential off-host; hand-written jobs bypass create-time checks.
@@ -2348,7 +2353,7 @@ def _resolve_cron_agent_setup(job: dict, job_id: str, job_name: str, jc) -> _Cro
 def _construct_cron_agent(AIAgent, job: dict, _cfg: dict, setup: _CronAgentSetup, *, workdir, session_id, session_db, persistence=None):
     runtime = setup.runtime
     pr = _cfg.get("provider_routing") or {}
-    return AIAgent(
+    agent = AIAgent(
         model=setup.model,
         api_key=runtime.get("api_key"),
         base_url=runtime.get("base_url"),
@@ -2380,6 +2385,9 @@ def _construct_cron_agent(AIAgent, job: dict, _cfg: dict, setup: _CronAgentSetup
         session_id=session_id,
         session_db=session_db, persistence=persistence,
     )
+    if setup.request_budget is not None:
+        agent._turn_request_budget = setup.request_budget
+    return agent
 
 
 class _FireAudit:
@@ -2411,19 +2419,9 @@ def run_job(
     cancel_event: Optional[_CancelEventLike] = None, execution_id: Optional[str] = None,
 ) -> tuple[bool, str, str, Optional[str]]:
     """Execute a single cron job. Returns (success, full_output_doc, final_response, error).
-    ``defer_agent_teardown``: if a list, the live agent is appended instead of torn down; the caller
-    MUST call ``_teardown_cron_agent(agent)`` AFTER delivery (a torn-down async client can't
-    deliver). ``extra_prompt``: per-fire context, never persisted.
-
-    ``defer_agent_teardown``: when a caller passes a list, ``run_job`` skips the agent's async-resource
-    teardown (``agent.close()`` + ``cleanup_stale_async_clients()``) in its ``finally`` block and instead
-    appends the live agent to that list. The caller is then responsible for calling
-    ``_teardown_cron_agent(agent)`` AFTER it has delivered the result. This closes the ordering window in
-    #58720 where delivery ran against a torn-down async client (defense-in-depth alongside the
-    interpreter-shutdown guard). When ``None`` (the default) teardown happens inline as before, so every
-    existing caller is unchanged.
-    ``extra_prompt``: optional per-run context from ``cronjob(action='run', prompt=...)`` (#57331). Appended
-    to the stored prompt for this fire only — never persisted to the job definition.
+    With ``defer_agent_teardown``, append the live agent to the caller's list. The caller must
+    call ``_teardown_cron_agent(agent)`` after delivery so the async client stays live (#58720).
+    ``extra_prompt`` is appended for this fire only (#57331).
     """
     from gateway.session_cron import current_execution
     owner_execution = current_execution()

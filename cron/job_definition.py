@@ -6,6 +6,7 @@ into a live one (profile distributions) import this rather than duplicating the 
 """
 from typing import Any, Dict
 
+from cron.job_limits import JOB_LIMIT_NORMALIZERS, normalized_job_limits
 from cron.jobs import _apply_schedule_update, _jobs_lock, is_job_runnable, load_jobs, parse_schedule, save_jobs
 from cron.jobs_time import normalize_timezone, prune_inherited_knobs
 from cron.quota_hold import clear_state as _clear_quota_hold
@@ -16,7 +17,7 @@ JOB_DEFINITION_FIELDS = frozenset({
     "script", "no_agent", "monitor_script", "monitor_url", "context_from",
     "schedule", "schedule_display", "deliver", "origin", "enabled_toolsets",
     "workdir", "attach_to_session", "reasoning_effort", "failure_deliver",
-    "timezone", "grace_minutes", "catch_up", "wrap_response",
+    "timezone", "grace_minutes", "catch_up", "wrap_response", *JOB_LIMIT_NORMALIZERS,
 })
 
 
@@ -27,6 +28,10 @@ def merge_job_definition(local: dict[str, Any], authored: dict[str, Any]) -> dic
     past one-shot for a live job)."""
     merged = {key: value for key, value in local.items() if key not in JOB_DEFINITION_FIELDS}
     merged.update((key, authored[key]) for key in JOB_DEFINITION_FIELDS if key in authored)
+    limits = normalized_job_limits(merged)
+    for field in JOB_LIMIT_NORMALIZERS.keys() - limits.keys():
+        merged.pop(field, None)
+    merged.update(limits)
     merged["repeat"] = {
         "completed": (local.get("repeat") or {}).get("completed", 0),
         "times": (authored.get("repeat") or {}).get("times"),

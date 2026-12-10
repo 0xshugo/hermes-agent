@@ -257,6 +257,8 @@ def _job_rows(job: dict[str, Any]) -> list[tuple[str, str]]:
         ("Mode", color("no-agent", Colors.DIM) + " (script stdout delivered directly)"
          if job.get("no_agent") else ""),
         ("Timezone", job.get("timezone")),
+        ("Max turns", job.get("max_turns")),
+        ("Max tokens", job.get("max_tokens")),
         ("Grace", f"{job['grace_minutes']} min" if job.get("grace_minutes") is not None else ""),
         ("Workdir", job.get("workdir")),
         ("Python", job.get("interpreter")),
@@ -809,7 +811,8 @@ _JOB_ARG_FIELDS = (("name", "name"), ("deliver", "deliver"), ("failure_deliver",
                    ("continuity", "continuity"), ("reasoning_effort", "reasoning_effort"),
                    ("interpreter", "interpreter"), ("timezone", "timezone"),
                    ("grace_minutes", "grace_minutes"), ("catch_up", "catch_up"),
-                   ("wrap_response", "wrap_response"))
+                   ("wrap_response", "wrap_response"), ("max_turns", "max_turns"),
+                   ("max_tokens", "max_tokens"))
 
 
 def _job_api_kwargs(args) -> dict[str, Any]:
@@ -825,7 +828,9 @@ _JOB_DETAIL_LINES = (
     ("continuity", "  Continuity: on (each run sees the previous run's output)"),
     ("timezone", "  Timezone: {} (schedule runs on this zone's wall clock)"),
     ("workdir", "  Workdir: {}"),
-    ("interpreter", "  Python: {}"))
+    ("interpreter", "  Python: {}"),
+    ("max_turns", "  Max turns: {}"),
+    ("max_tokens", "  Max tokens: {}"))
 
 
 def _print_job_details(job_data: dict[str, Any]) -> None:

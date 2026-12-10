@@ -47,6 +47,17 @@ class ToolRoundVerdict:
     result: Optional[dict[str, Any]] = None
 
 
+def _log_tool_round(agent: Any, tool_calls: Any) -> None:
+    if not agent.quiet_mode:
+        agent._vprint(f"{agent.log_prefix}🔧 Processing {len(tool_calls)} tool call(s)...")
+
+    if agent.verbose_logging:
+        for tc in tool_calls:
+            raw_args = tc.function.arguments
+            args_preview = raw_args[:200] if isinstance(raw_args, str) else repr(raw_args)[:200]
+            logging.debug("Tool call: %s with args: %s...", tc.function.name, args_preview)
+
+
 def run_tool_round(
     agent: Any, *, assistant_message: Any, finish_reason: Any, messages: Any,
     conversation_history: Any, api_call_count: Any, effective_task_id: Any, user_message: Any,
@@ -69,14 +80,12 @@ def run_tool_round(
             current_turn_user_idx=current_turn_user_idx, result=result,
         )
 
-    if not agent.quiet_mode:
-        agent._vprint(f"{agent.log_prefix}🔧 Processing {len(assistant_message.tool_calls)} tool call(s)...")
+    budget = getattr(agent, "_turn_request_budget", None)
+    if budget is not None and (error := budget.request_limit_error()):
+        final_response, _turn_exit_reason = error, "request_budget_exhausted"
+        return _verdict("break")
 
-    if agent.verbose_logging:
-        for tc in assistant_message.tool_calls:
-            raw_args = tc.function.arguments
-            args_preview = raw_args[:200] if isinstance(raw_args, str) else repr(raw_args)[:200]
-            logging.debug("Tool call: %s with args: %s...", tc.function.name, args_preview)
+    _log_tool_round(agent, assistant_message.tool_calls)
 
     _tvv = validate_tool_calls(
         agent, assistant_message, finish_reason, messages=messages,

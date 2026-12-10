@@ -103,6 +103,7 @@ def check_api_response(
     """Verify ``response`` in the original order. The retry buffer is NOT cleared on success
     (bytes back != usable content); ``_preflight_compression_blocked``/``_last_preflight_pressure``
     reset only when the usage fold re-arms the compression budget."""
+    from agent import relay_llm
     from agent.turn_recovery import validate_response_shape
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ResponseCheckVerdict:
@@ -129,6 +130,18 @@ def check_api_response(
     if agent.verbose_logging:
         resp_model = getattr(response, 'model', 'N/A') if response else 'N/A'
         logging.debug(f"API Response received - Model: {resp_model}, Usage: {response.usage if hasattr(response, 'usage') else 'N/A'}")
+
+    budget = getattr(agent, "_turn_request_budget", None)
+    if budget is not None and (error := budget.observe_usage(
+        getattr(response, "usage", None), provider=agent.provider, api_mode=agent.api_mode
+    )):
+        record_response_usage(
+            agent, response, messages=messages, api_call_count=api_call_count,
+            api_duration=api_duration, compression_attempts=compression_attempts,
+            max_compression_attempts=max_compression_attempts,
+        )
+        relay_llm.complete_logical_call(api_request_id, outcome="success")
+        return _verdict("request_budget", {"error": error})
 
     response_invalid, error_details = validate_response_shape(agent, response)
     if response_invalid:
@@ -211,7 +224,8 @@ def check_api_response(
         _last_preflight_pressure = None
     # Arm a bounded replay (smallest output cap) of THIS request before the clock's guaranteed window
     # ends, so a tool round longer than the TTL does not turn the next request into a full-price cache write.
-    start_prompt_cache_warming(agent, api_kwargs, response)
+    if budget is None:
+        start_prompt_cache_warming(agent, api_kwargs, response)
 
     _retry.has_retried_429 = False
     # Clearing Nous rate-limit state proves the limit reset so other sessions may resume.
@@ -222,8 +236,6 @@ def check_api_response(
             clear_nous_rate_limit(anonymous=is_anonymous_agent(agent))
         except Exception:
             pass
-    from agent import relay_llm
-
     relay_llm.complete_logical_call(api_request_id, outcome="success")
     agent._touch_activity(f"API call #{api_call_count} completed")
     return _verdict("break")

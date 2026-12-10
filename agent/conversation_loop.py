@@ -1582,6 +1582,7 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
 
     Returns a turn result dict when a phase ends the turn, else None once the loop is left
     (success, a restart armed on ``s._retry``, interrupt, or retries exhausted)."""
+    budget = getattr(agent, "_turn_request_budget", None)
     while s.retry_count < s.max_retries:
         _ng = _run_phase(nous_rate_limit_guard, agent, s)
         if _ng.action == "return":
@@ -1590,9 +1591,13 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
             return None
         try:
             _run_phase(build_api_request, agent, s)
+            if budget is not None and (error := budget.begin_request(agent.api_mode)):
+                return _request_budget_failure(agent, s, error)
             if _run_phase(perform_api_call, agent, s).action == "break":
                 return None
             _rc = _run_phase(check_api_response, agent, s)
+            if _rc.action == "request_budget":
+                return _request_budget_failure(agent, s, _rc.result["error"])
             if _rc.action == "return":
                 return _rc.result
             if _rc.action == "break":
@@ -1609,6 +1614,11 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
     return None
 
 
+def _request_budget_failure(agent, state, error: str) -> dict[str, Any]:
+    state.failed, state.final_response, state._turn_exit_reason = True, error, "request_budget_exhausted"
+    return _finalize_from_state(agent, state)
+
+
 def _finalize_from_state(agent: Any, s: _LoopState) -> dict[str, Any]:
     """Post-loop finalization (agent/turn_finalizer.finalize_turn) fed from the loop state."""
     return finalize_turn(agent, **{
@@ -1618,14 +1628,15 @@ def _finalize_from_state(agent: Any, s: _LoopState) -> dict[str, Any]:
 
 
 def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optional[dict[str, Any]]:
-    """The turn's result when it never enters the generic loop, else None. A ``pre_llm_call``
-    veto finalizes with no inference request (the block message closes the transcript pair);
-    the opt-in codex app-server runtime runs the whole turn in its subprocess
-    (agent/transports/codex_app_server_session.py)."""
+    """Finalize a pre-LLM veto or run a Codex app-server turn outside the generic loop."""
     if block_message:
         s.final_response, s._turn_exit_reason = block_message, PRE_LLM_BLOCK_EXIT_REASON
         return _finalize_from_state(agent, s)
-    return _codex_app_server_turn(agent, s) if agent.api_mode == "codex_app_server" else None
+    if agent.api_mode != "codex_app_server":
+        return None
+    if getattr(agent, "_turn_request_budget", None) is not None:
+        return _request_budget_failure(agent, s, "Cron limits require a metered model runtime.")
+    return _codex_app_server_turn(agent, s)
 
 
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
