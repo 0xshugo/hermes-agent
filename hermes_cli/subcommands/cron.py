@@ -200,6 +200,10 @@ def build_cron_parser(subparsers, *, cmd_cron: Callable) -> None:
         help="Catch-up window override in minutes (0-1440). 0 = never catch up. "
             "Pass empty string to restore the computed window.")
 
+    for parser in (cron_create, cron_edit):
+        parser.add_argument("--max-turns", help="Model request limit per fire, including retries. Empty clears.")
+        parser.add_argument("--max-tokens", help="Reported input + output token threshold per fire. Empty clears.")
+
     # lifecycle actions
     cron_pause = cron_subparsers.add_parser("pause", help="Pause a scheduled job")
     cron_pause.add_argument("job_id", help="Job ID to pause")

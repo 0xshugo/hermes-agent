@@ -37,6 +37,13 @@ Whichever provider a job resolves to, its provider-specific request settings (e.
 
 :::tip
 **Per-job reasoning effort.** A job can pin its own thinking level, independent of the model pin: one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. When set, it overrides both the global `agent.reasoning_effort` and per-model `agent.reasoning_overrides` for that job's runs (`none` disables thinking). Set it via `hermes cron create/edit --reasoning-effort high`; pass an empty string on edit to clear the pin and follow config again. (It is deliberately not exposed on the agent's `cronjob_manage` tool — model configuration stays a user decision.) Levels a model doesn't support are clamped or omitted by the provider at request time — pinning `xhigh` on a model that caps at `high` runs at `high`. The pin has no effect on `no_agent` jobs (there is no LLM call to tune). Use it to run heavy scheduled analyses at `high` while cheap recurring jobs run at `minimal`, without touching your global default.
+
+**Model limits per run.** Set `hermes cron edit JOB_ID --max-turns 20 --max-tokens 200000` (also available on `cron create`). Each limit takes a positive integer. On edit, pass an empty string to clear that limit. Without a job override, the turn limit comes from `agent.max_turns` and there is no per-run token threshold. Each fire starts with a fresh budget.
+
+- `max_turns` caps the main agent loop's model requests, including retries. A final answer on the last request can succeed. If another round would be needed, the run stops without dispatching that response's tools or asking the model to summarize.
+- `max_tokens` stops the run as soon as the main model's reported cumulative input plus output reaches the threshold. The response that crosses the threshold can overshoot it because the provider reports usage after it responds. The run also stops if a response provides no usable usage.
+- Budget stops appear as failed runs with a reason in the logs and run output. The limits apply to the main conversation loop. Script workloads, auxiliary calls such as compression, and independently delegated agents are outside these limits. An opaque Codex app-server run fails before inference when a limit is set.
+
 :::
 
 :::warning
